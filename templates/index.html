@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Warcraft 双人对战</title>
+    <style>
+        body { font-family: Arial; margin: 20px; }
+        .player-section { 
+            border: 2px solid; 
+            padding: 15px; 
+            margin: 10px; 
+            border-radius: 10px;
+            width: 45%;
+            display: inline-block;
+            vertical-align: top;
+        }
+        .red-section { border-color: #ff4444; background: #ffeeee; }
+        .blue-section { border-color: #4444ff; background: #eeeeff; }
+        .controls { margin: 20px 0; }
+        .battlefield { 
+            position: relative; 
+            width: 100%; 
+            height: 300px; 
+            border: 2px solid #333; 
+            margin-top: 20px;
+            background: #f0f0f0;
+        }
+        .hq, .warrior, .city { position: absolute; text-align: center; }
+        .city { 
+            width: 40px; 
+            height: 40px; 
+            background: #ddd; 
+            border: 1px solid #999;
+            border-radius: 50%;
+            line-height: 40px;
+        }
+    </style>
+</head>
+<body>
+
+<h1>Warcraft 双人对战模拟</h1>
+
+<div class="controls">
+    <label>总部初始血量: <input type="number" id="hq_life" value="100"></label>
+    <label>城市数量: <input type="number" id="total_cities" value="5"></label>
+    <button onclick="startSimulation()">开始对战</button>
+</div>
+
+<div class="player-section red-section">
+    <h3>🔴 红方玩家参数</h3>
+    <div id="redParams">
+        <p>等待随机分配参数...</p>
+    </div>
+</div>
+
+<div class="player-section blue-section">
+    <h3>🔵 蓝方玩家参数</h3>
+    <div id="blueParams">
+        <p>等待随机分配参数...</p>
+    </div>
+</div>
+
+<div class="controls">
+    <button onclick="prevHour()">上一小时</button>
+    <span id="hourDisplay">小时: 0</span>
+    <button onclick="nextHour()">下一小时</button>
+    <button onclick="playAuto()">自动播放</button>
+</div>
+
+<div class="battlefield" id="battlefield">
+    <!-- 动态生成战场元素 -->
+</div>
+
+<div id="events" style="margin-top: 20px; height: 300px; overflow-y: scroll; border: 1px solid #ccc; padding: 10px;">
+    <h4>战斗事件日志</h4>
+</div>
+
+<script>
+const WARRIOR_TYPES = [
+    { name: 'dragon', label: '龙' },
+    { name: 'ninja', label: '忍者' },
+    { name: 'iceman', label: '冰人' },
+    { name: 'lion', label: '狮子' },
+    { name: 'wolf', label: '狼' }
+];
+
+let currentHour = 0;
+let maxHour = 0;
+let simulationData = null;
+let autoPlayInterval = null;
+
+// 随机分配红蓝方控制战士
+function assignParameters() {
+    const indices = [...Array(5).keys()];
+    for (let i = indices.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [indices[i], indices[j]] = [indices[j], indices[i]];
+    }
+    const redIndices = indices.slice(0, 2);
+    const blueIndices = indices.slice(2);
+
+    let redHtml = '';
+    WARRIOR_TYPES.forEach((type, index) => {
+        const isControlled = redIndices.includes(index);
+        redHtml += `
+            <label>
+                ${type.label}血量: 
+                <input type="number" id="red_${type.name}" value="${3+index}" 
+                      ${isControlled?'':'disabled'} 
+                      style="${isControlled?'background:#ffdddd':'background:#f0f0f0'}">
+                ${isControlled?'✅ 由你控制':'❌ 由蓝方控制'}
+            </label><br>
+        `;
+    });
+    document.getElementById('redParams').innerHTML = redHtml;
+
+    let blueHtml = '';
+    WARRIOR_TYPES.forEach((type, index) => {
+        const isControlled = blueIndices.includes(index);
+        blueHtml += `
+            <label>
+                ${type.label}血量: 
+                <input type="number" id="blue_${type.name}" value="${3+index}" 
+                      ${isControlled?'':'disabled'} 
+                      style="${isControlled?'background:#ddddff':'background:#f0f0f0'}">
+                ${isControlled?'✅ 由你控制':'❌ 由红方控制'}
+            </label><br>
+        `;
+    });
+    document.getElementById('blueParams').innerHTML = blueHtml;
+}
+
+// 开始模拟
+function startSimulation() {
+    const hqLife = parseInt(document.getElementById('hq_life').value);
+    const totalCities = parseInt(document.getElementById('total_cities').value);
+
+    const redControls = Array.from(document.querySelectorAll('#redParams input:not([disabled])')).map((input, idx)=>idx);
+    const blueControls = Array.from(document.querySelectorAll('#blueParams input:not([disabled])')).map((input, idx)=>idx);
+
+    const params = {
+        hq_life: hqLife,
+        total_cities: totalCities,
+        red_controls: redControls,
+        blue_controls: blueControls
+    };
+
+    WARRIOR_TYPES.forEach(type=>{
+        params[`red_${type.name}`]=parseInt(document.getElementById(`red_${type.name}`).value);
+        params[`blue_${type.name}`]=parseInt(document.getElementById(`blue_${type.name}`).value);
+    });
+
+    fetch("/simulate",{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify(params)
+    })
+    .then(res=>res.json())
+    .then(data=>{
+        simulationData = data;
+        maxHour = data.max_hour || 0;
+        currentHour = 0;
+        renderBattlefield(0);
+        initEventsLog();
+        appendEvents(0);
+    });
+}
+
+// 渲染战场
+function renderBattlefield(hour) {
+    const battlefield = document.getElementById('battlefield');
+    battlefield.innerHTML = '';
+    const data = simulationData.hourly_states[hour] || {};
+    const totalCities = parseInt(document.getElementById('total_cities').value);
+
+    // 红方总部
+    const redHQ = document.createElement('div');
+    redHQ.className='hq';
+    redHQ.innerHTML=`<img src="/static/red_hq.png" style="width:50px;"><br>红方总部`;
+    redHQ.style.left='10px';
+    redHQ.style.top='50%';
+    redHQ.style.transform='translateY(-50%)';
+    battlefield.appendChild(redHQ);
+
+    // 蓝方总部
+    const blueHQ = document.createElement('div');
+    blueHQ.className='hq';
+    blueHQ.innerHTML=`<img src="/static/blue_hq.png" style="width:50px;"><br>蓝方总部`;
+    blueHQ.style.right='10px';
+    blueHQ.style.top='50%';
+    blueHQ.style.transform='translateY(-50%)';
+    battlefield.appendChild(blueHQ);
+
+    // 城市与战士
+    for(let i=1;i<=totalCities;i++){
+        const city=document.createElement('div');
+        city.className='city';
+        city.innerText=i;
+        city.style.left=`${(i/(totalCities+1))*100}%`;
+        city.style.top='50%';
+        city.style.transform='translate(-50%,-50%)';
+        battlefield.appendChild(city);
+
+        const warriorsInHour=data.warriors||{};
+        const cityWarriors=warriorsInHour[i]||[];
+        cityWarriors.forEach((warrior,index)=>{
+            const warriorImg=document.createElement('img');
+            warriorImg.className='warrior';
+            warriorImg.src=`/static/${warrior.type}.png`;
+            warriorImg.title=`${warrior.side} ${warrior.type} ID:${warrior.id}`;
+            warriorImg.style.border=warrior.side==='red'?'2px solid red':'2px solid blue';
+            warriorImg.style.position='absolute';
+            warriorImg.style.left=`${(i/(totalCities+1))*100}%`;
+
+            const offset=20;
+            if(warrior.side==='red'){
+                warriorImg.style.top=`${50-offset-(index-cityWarriors.length/2)*15}%`;
+            }else{
+                warriorImg.style.top=`${50+offset+(index-cityWarriors.length/2)*15}%`;
+            }
+
+            warriorImg.style.transform='translate(-50%,-50%)';
+            warriorImg.style.width='30px';
+            warriorImg.style.height='30px';
+            warriorImg.style.borderRadius='50%';
+            battlefield.appendChild(warriorImg);
+        });
+    }
+
+    document.getElementById('hourDisplay').textContent=`小时: ${hour}`;
+}
+
+// 初始化日志，生成所有小时标题
+function initEventsLog(){
+    const eventsDiv=document.getElementById('events');
+    eventsDiv.innerHTML=`<h4>战斗事件日志</h4>`;
+    if(!simulationData||!simulationData.events) return;
+    const maxHour=simulationData.max_hour||0;
+    for(let hour=0;hour<=maxHour;hour++){
+        const hourHeader=document.createElement('h5');
+        hourHeader.textContent=`小时 ${hour}`;
+        hourHeader.id=`hour_${hour}`;
+        eventsDiv.appendChild(hourHeader);
+    }
+}
+
+// 追加事件到对应小时（即使没有事件，也显示“无事件”）
+function appendEvents(hour){
+    if(!simulationData || !simulationData.events) return;
+    const events = simulationData.events[hour] || [];
+    const hourHeader = document.getElementById(`hour_${hour}`);
+    if(!hourHeader) return;
+
+    // 先移除之前可能重复添加的 <p>
+    let next = hourHeader.nextSibling;
+    while(next && next.tagName==='P'){
+        let toRemove = next;
+        next = next.nextSibling;
+        toRemove.remove();
+    }
+
+    if(events.length === 0){
+        const p = document.createElement('p');
+        p.textContent = '无事件';
+        p.style.margin = '2px 0';
+        p.style.fontSize = '12px';
+        hourHeader.insertAdjacentElement('afterend', p);
+    } else {
+        events.forEach(event=>{
+            const p = document.createElement('p');
+            p.textContent = event;
+            p.style.margin = '2px 0';
+            p.style.fontSize = '12px';
+            hourHeader.insertAdjacentElement('afterend', p);
+        });
+    }
+}
+
+
+function nextHour(){
+    if(currentHour<maxHour){
+        currentHour++;
+        renderBattlefield(currentHour);
+        appendEvents(currentHour);
+    }
+}
+
+function prevHour(){
+    if(currentHour>0){
+        currentHour--;
+        renderBattlefield(currentHour);
+        appendEvents(currentHour);
+    }
+}
+
+function playAuto(){
+    if(autoPlayInterval){
+        clearInterval(autoPlayInterval);
+        autoPlayInterval=null;
+        return;
+    }
+    autoPlayInterval=setInterval(()=>{
+        if(currentHour<maxHour){
+            currentHour++;
+            renderBattlefield(currentHour);
+            appendEvents(currentHour);
+        }else{
+            clearInterval(autoPlayInterval);
+            autoPlayInterval=null;
+        }
+    },1000);
+}
+
+// 页面加载时初始化
+window.onload=assignParameters;
+</script>
+</body>
+</html>
