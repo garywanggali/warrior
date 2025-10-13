@@ -229,7 +229,7 @@ function renderBattlefield(hour) {
     document.getElementById('hourDisplay').textContent=`小时: ${hour}`;
 }
 
-// 初始化日志，生成所有小时标题
+// 初始化日志
 function initEventsLog(){
     const eventsDiv=document.getElementById('events');
     eventsDiv.innerHTML=`<h4>战斗事件日志</h4>`;
@@ -243,14 +243,13 @@ function initEventsLog(){
     }
 }
 
-// 追加事件到对应小时（即使没有事件，也显示“无事件”）
+// 追加事件并触发动画
 function appendEvents(hour){
     if(!simulationData || !simulationData.events) return;
     const events = simulationData.events[hour] || [];
     const hourHeader = document.getElementById(`hour_${hour}`);
     if(!hourHeader) return;
 
-    // 先移除之前可能重复添加的 <p>
     let next = hourHeader.nextSibling;
     while(next && next.tagName==='P'){
         let toRemove = next;
@@ -271,11 +270,14 @@ function appendEvents(hour){
             p.style.margin = '2px 0';
             p.style.fontSize = '12px';
             hourHeader.insertAdjacentElement('afterend', p);
+
+            // 💥 射击动画
+            triggerShotAnimation(event);
         });
     }
 }
 
-
+// 下一小时
 function nextHour(){
     if(currentHour<maxHour){
         currentHour++;
@@ -284,6 +286,7 @@ function nextHour(){
     }
 }
 
+// 上一小时
 function prevHour(){
     if(currentHour>0){
         currentHour--;
@@ -292,6 +295,7 @@ function prevHour(){
     }
 }
 
+// 自动播放
 function playAuto(){
     if(autoPlayInterval){
         clearInterval(autoPlayInterval);
@@ -310,8 +314,64 @@ function playAuto(){
     },1000);
 }
 
+function triggerShotAnimation(eventText) {
+    if (!eventText.includes("shot")) return;
+
+    const match = eventText.match(/(blue|red).*shot.*(blue|red)/);
+    if (!match) return;
+
+    const shooterSide = match[1];
+    const targetSide = match[2];
+
+    const battlefield = document.getElementById("battlefield");
+    const shooters = Array.from(battlefield.querySelectorAll(".warrior"))
+        .filter(el => el.title.includes(`${shooterSide} `));
+    const targets = Array.from(battlefield.querySelectorAll(".warrior"))
+        .filter(el => el.title.includes(`${targetSide} `));
+
+    if (shooters.length === 0 || targets.length === 0) return;
+
+    const shooter = shooters[0];
+    const target = targets[0];
+
+    const shooterRect = shooter.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const containerRect = battlefield.getBoundingClientRect();
+
+    const startX = shooterRect.left - containerRect.left + shooterRect.width/2;
+    const startY = shooterRect.top - containerRect.top + shooterRect.height/2;
+    const endX = targetRect.left - containerRect.left + targetRect.width/2;
+    const endY = targetRect.top - containerRect.top + targetRect.height/2;
+
+    // 只做子弹动画
+    const bullet = document.createElement("div");
+    bullet.style.position = "absolute";
+    bullet.style.left = `${startX}px`;
+    bullet.style.top = `${startY}px`;
+    bullet.style.width = "8px";
+    bullet.style.height = "8px";
+    bullet.style.borderRadius = "50%";
+    bullet.style.background = shooterSide === "red" ? "red" : "blue";
+    bullet.style.zIndex = "999";
+    battlefield.appendChild(bullet);
+
+    bullet.animate([
+        { transform: `translate(0,0)` },
+        { transform: `translate(${endX - startX}px, ${endY - startY}px)` }
+    ], { duration: 600, easing: "ease-out" });
+
+    setTimeout(() => bullet.remove(), 700);
+
+    // target 闪烁动画
+    target.animate([
+        { opacity: 1 },
+        { opacity: 0.3 },
+        { opacity: 1 }
+    ], { duration: 400, iterations: 2 });
+}
+
+
+
 // 页面加载时初始化
 window.onload=assignParameters;
 </script>
-</body>
-</html>
